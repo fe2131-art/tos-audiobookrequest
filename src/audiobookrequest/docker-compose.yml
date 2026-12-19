@@ -1,0 +1,85 @@
+# AudioBookRequest v2.0.3 TOS 7 Docker application (#962).
+# Official upstream image (markbeep/audiobookrequest on Docker Hub),
+# version-pinned to the 2.0.3 tag for amd64 and arm64 (verified from
+# the Docker Hub API 2026-12-19: amd64 56,600,371 B, arm64 54,808,919 B,
+# index digest
+# sha256:cbf2e62b75eb85892f7620e9fd642ca15f0ff1da7d207ba188949e1d0e74ea33),
+# not latest. The image is bundled unmodified. AudioBookRequest is
+# GPL-3.0 licensed (upstream LICENSE bundled verbatim as
+# upstream-LICENSE.txt). It is a self-hosted audiobook request and
+# wishlist manager: users search the Audible catalog and request books,
+# admins manage the wishlist. Audiobookshelf / Prowlarr / Chaptarr /
+# OIDC / notification webhooks are all optional settings; the app works
+# standalone with no media server or download backend required. There
+# is no Plex or Jellyfin integration in the code (the README tagline
+# names them, but no such code exists); the only library integration
+# is Audiobookshelf, and it is optional.
+# NOTE ON THE VERSION: 2.0.3 is the latest stable release tag (older
+# stable tags are 2.0.2/2.0.1/2.0.0/1.11.0; floating latest/2/2.0/
+# nightly are not used). CHANGELOG 2.0.3 (2026-11-27) fixes one SQLite
+# migration bug.
+# Non-root (1000:1000). The image itself has no USER directive (runs
+# as root by default) and no entrypoint script; CMD is "alembic upgrade
+# heads && fastapi run ...". Under user 1000:1000 the only writable
+# path the app needs is the config dir /config: on startup it creates
+# the dir if missing, opens db.sqlite there (WAL: db.sqlite-wal and
+# db.sqlite-shm alongside), and stores the session secret in the DB.
+# When /config is not writable (review-lab state: alembic dies writing
+# the DB), the wrapper falls back to ABR_APP__CONFIG_DIR=/tmp/abr-live,
+# importing readable db.sqlite / db.sqlite-wal / db.sqlite-shm /
+# admin-password.txt first (Koito/Haven/GOFF/Mikochi D18 pattern;
+# bootcheck in hidden_files/scripts-prep-audiobookrequest/ to verify).
+# The imported admin-password.txt is re-chmodded to 600 (plain cp
+# would loosen it). The wrapper also generates the first admin
+# password: upstream ships NO default credentials at all, so on first
+# boot only (no db.sqlite yet) it generates a random 20-character
+# password, passes it via ABR_APP__INIT_ROOT_USERNAME=admin and
+# ABR_APP__INIT_ROOT_PASSWORD and writes it to admin-password.txt
+# (mode 600) in the effective config dir. No literal secret is set in
+# this file (F10). The root user is created lazily by the first GET
+# /init, so the wrapper curls /init once after the server starts (the
+# app middleware redirects every GET to /init while no users exist).
+# The wrapper also passes --host 0.0.0.0: upstream CMD runs "fastapi
+# run" with no --host, and the FastAPI CLI default host is 127.0.0.1,
+# which would make the mapped port unreachable from outside the
+# container. ABR_APP__FORCE_LOGIN_TYPE=forms is exported by the
+# wrapper (login type "none" is never selected; OIDC is not
+# configured in this package). Only port 8000 is mapped (host 19577).
+# The connection is plain HTTP by design; use it only on a trusted LAN
+# and never expose it to the internet unless a reverse proxy is put in
+# front (see the .lang). ABR_DB__USE_POSTGRES is not set: SQLite is
+# the default and no external database is needed.
+# Healthcheck: the image is python:3.14-alpine, which ships no curl,
+# and busybox wget follows redirects (pre-init /api/health is a 302 to
+# /init, so wget would pass before the app is ready). The probe
+# therefore uses python http.client and requires exactly status 200.
+# The parent run must verify in the real image that python exists and
+# that this probe works, including 302 before /init and 200 after; if
+# it does not, switch to a healthcheck_exemption declaration with the
+# bootcheck results in Remarks instead.
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: markbeep/audiobookrequest:2.0.3
+    container_name: __APP_ID__
+    restart: unless-stopped
+    user: "1000:1000"
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__:/config
+    ports:
+      - "19577:8000"
+    environment:
+      - ABR_APP__PORT=8000
+    entrypoint: ["/bin/sh", "-c", "if [ \"$$(id -u)\" = \"1000\" ]; then CFG=/config; if touch /config/.abr-write-test 2>/dev/null; then rm -f /config/.abr-write-test; else CFG=/tmp/abr-live; mkdir -p /tmp/abr-live; for f in db.sqlite db.sqlite-wal db.sqlite-shm admin-password.txt; do if [ -r \"/config/$$f\" ] && [ ! -f \"/tmp/abr-live/$$f\" ]; then cp \"/config/$$f\" \"/tmp/abr-live/$$f\" 2>/dev/null; fi; done; chmod 600 /tmp/abr-live/admin-password.txt 2>/dev/null; fi; if [ ! -f \"$$CFG/db.sqlite\" ] && [ ! -f \"$$CFG/admin-password.txt\" ]; then PW=$$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 20); if [ \"$${#PW}\" -ge 12 ]; then printf '%s' \"$$PW\" > \"$$CFG/admin-password.txt\"; chmod 600 \"$$CFG/admin-password.txt\"; export ABR_APP__INIT_ROOT_USERNAME=\"admin\"; export ABR_APP__INIT_ROOT_PASSWORD=\"$$PW\"; fi; fi; export ABR_APP__CONFIG_DIR=\"$$CFG\"; export ABR_APP__FORCE_LOGIN_TYPE=\"forms\"; cd /app; /app/.venv/bin/alembic upgrade heads || exit 1; /app/.venv/bin/fastapi run --host 0.0.0.0 --port 8000 --root-path \"$${ABR_APP__BASE_URL%/}\" --proxy-headers --forwarded-allow-ips=\"$${ABR_APP__FORWARDED_ALLOW_IPS:-127.0.0.1}\" & SERVER_PID=$$!; ( for i in $$(seq 1 30); do sleep 2; if wget -q -O /dev/null http://127.0.0.1:8000/init 2>/dev/null; then break; fi; done ) & wait $$SERVER_PID; else cd /app; /app/.venv/bin/alembic upgrade heads && exec /app/.venv/bin/fastapi run --host 0.0.0.0 --port 8000 --root-path \"$${ABR_APP__BASE_URL%/}\" --proxy-headers --forwarded-allow-ips=\"$${ABR_APP__FORWARDED_ALLOW_IPS:-127.0.0.1}\"; fi"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import http.client;c=http.client.HTTPConnection('127.0.0.1',8000,timeout=5);c.request('GET','/api/health');exit(0 if c.getresponse().status==200 else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19577
+    protocol: http
