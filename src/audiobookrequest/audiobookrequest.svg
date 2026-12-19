@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- PROVISIONAL DRAFT icon, self-made (not the upstream logo):
+       teal rounded square; an open book with a headphone arc above it,
+       for an audiobook request manager. -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#0f766e"/>
+  <path d="M32 22c-5-3-11-4-17-3v28c6-1 12 0 17 3 5-3 11-4 17-3V19c-6-1-12 0-17 3z" fill="#ccfbf1"/>
+  <path d="M32 22v28" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M18 26c4-1 8 0 11 2M35 28c3-2 7-3 11-2" fill="none" stroke="#0f766e" stroke-width="2" stroke-linecap="round"/>
+  <path d="M20 12a12 12 0 0 1 24 0" fill="none" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round"/>
+  <rect x="16" y="11" width="6" height="9" rx="3" fill="#ffffff"/>
+  <rect x="42" y="11" width="6" height="9" rx="3" fill="#ffffff"/>
+</svg>
